@@ -1,2 +1,5 @@
 node_modules/
 *.tgz
+
+# 本地演示产物（session 标签方案对比稿），不进仓库
+demo-session-labels.html

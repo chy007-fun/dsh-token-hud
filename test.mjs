@@ -7,7 +7,10 @@
  *   D. 模型聚合：按 model 归集累计输出 + 峰值 tps；untagged 在模型确定后回填
  * 用法：node test.mjs
  */
-import { apply } from './lib/index.js';
+import { apply, __internals } from './lib/index.js';
+import zlib from 'node:zlib';
+
+const { extractLabel, shortWorkspace, firstLineFromZstd, trimSamples } = __internals;
 
 // ---- fake ctx ----
 const handlers = new Map(); // name -> fn
@@ -43,7 +46,7 @@ fire(oldSid, ev('turn/end', { turn: 1 }, 10));
 
 // ---- B. 新宿主路径：agent/assistant-stream 帧 + request/header 提前锁定模型 ----
 const newSid = 'sess-new';
-fire({ id: newSid }, ev('turn/start', { turn: 2 }, 0));
+fire({ id: newSid, cwd: 'C:\\Users\\Alex Wang\\Documents\\stock-skill', agentPreset: 'ops-ptc' }, ev('turn/start', { turn: 2 }, 0));
 fire({ id: newSid }, ev('request/header', { header: { config: { model: 'deepseek-v4-pro', provider: 'one-api' } } }, 0));
 emitFrame(newSid, { type: 'start', attemptId: 1, revision: 1, turn: 2, step: 1 });
 emitFrame(newSid, { type: 'chunk', attemptId: 1, revision: 1, index: 0, time: (t += 100), chunk: { type: 'text-delta', text: 'b'.repeat(200) } });
@@ -89,6 +92,11 @@ assert(newRow.sessionOutput === 160, `B sessionOutput 160, got ${newRow.sessionO
 assert(newRow.turnOutput === 160, `B turnOutput 160, got ${newRow.turnOutput}`);
 assert(newRow.model === 'deepseek-v4-pro', 'B model from request/header');
 assert(newRow.tps > 0, `B tps > 0, got ${newRow.tps}`);
+// 会话标签：工作区短名 + 预设，取自 sessionRecord（cwd/agentPreset）。
+assert(newRow.workspace === 'stock-skill', `B workspace stock-skill, got ${newRow.workspace}`);
+assert(newRow.preset === 'ops-ptc', `B preset ops-ptc, got ${newRow.preset}`);
+// 没给标签的会话：workspace/preset 为 null，不报错。
+assert(oldRow.workspace === null && oldRow.preset === null, `A label null, got ${oldRow.workspace}/${oldRow.preset}`);
 
 // C：ignore guard held
 assert(newRow.sessionOutput === 160, `C guard held, got ${newRow.sessionOutput}`);
@@ -117,6 +125,30 @@ assert(snap.models[0].model === 'glm-5.3' && snap.models[1].model === 'deepseek-
 routes[0].handler({ method: 'POST', url: '/token-hud/v1/stats' }, { writeHead() {}, end() {} });
 routes[0].handler({ method: 'GET', url: '/other' }, { writeHead() {}, end() {} });
 
+// ---- E. 优化回归：样本上界 / 流式首行 / 标签键名 / 自驱清理 ----
+// E1 窗口裁剪：cutoff 之前的样本全部丢弃
+const s1 = [];
+for (let i = 0; i < 1000; i++) s1.push({ t: i * 10, tokens: 1 });
+trimSamples(s1, 5000, 5000);
+assert(s1.length === 500 && s1[0].t === 5000, `E1 window trim, got len=${s1.length} first=${s1[0]?.t}`);
+// E2 硬上限：保留最新的 max 个
+const s2 = [];
+for (let i = 0; i < 10; i++) s2.push({ t: i, tokens: 1 });
+trimSamples(s2, -1, 3);
+assert(s2.length === 3 && s2[0].t === 7, `E2 hard cap keeps newest, got len=${s2.length} first=${s2[0]?.t}`);
+// E3 流式首行：只解到第一个换行，结果与整行一致（不解压整文件）
+const twoLine = JSON.stringify({ type: 'session', version: 4, id: 's', cwd: 'C:\\a\\b', agentPreset: 'p1' })
+	+ '\n' + JSON.stringify({ type: 'user/message', text: 'x'.repeat(20000) });
+const firstLine = await firstLineFromZstd(zlib.zstdCompressSync(Buffer.from(twoLine, 'utf8')));
+assert(firstLine === twoLine.split('\n')[0], 'E3 streaming first line matches');
+assert(JSON.parse(firstLine).agentPreset === 'p1', 'E3 first line parses');
+// E4 标签键名：agent 字符串不再被误当 preset
+assert(extractLabel({ agent: 'some-agent-name', id: 'x' }).preset === null, 'E4 agent string not treated as preset');
+assert(extractLabel({ agentPreset: 'ops-ptc' }).preset === 'ops-ptc', 'E4 agentPreset still detected');
+assert(shortWorkspace('C:\\Users\\Alex Wang\\Documents\\DSH') === 'DSH', 'E4 shortWorkspace');
+// E5 自驱清理已注册（与轮询解耦）
+assert(effects.some((e) => String(e.label).includes('housekeeping')), 'E5 housekeeping effect registered');
+
 if (warnings.length > 0) throw new Error('unexpected warnings: ' + warnings.join('; '));
 
-console.log(`ALL HOST TESTS PASSED ✓  (A=300 glm·5.3, B=160 tps=${newRow.tps.toFixed(1)}, C guard, D=90 mimo backfill, M sorted+peak ok)`);
+console.log(`ALL HOST TESTS PASSED ✓  (A=300 glm·5.3, B=160 tps=${newRow.tps.toFixed(1)}, C guard, D=90 mimo backfill, M sorted+peak, E trim/stream/label ok)`);

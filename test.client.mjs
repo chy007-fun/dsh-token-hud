@@ -109,8 +109,8 @@ fetchImpl = async (url) => {
 			serverTime: now, windowMs: 5000,
 			global: { tps: 31.4, running: 2, tracked: 2, outputTotal: 123456 },
 			sessions: [
-				{ id: 'sess-abc123def', status: 'streaming', tps: 28.1, turnOutput: 900, sessionOutput: 9000, turnMs: 30000, lastChunkAgeMs: 200, model: 'deepseek-v4-pro', provider: 'nionio2026' },
-				{ id: 'sess-xyz789', status: 'retrying', tps: 0, turnOutput: 0, sessionOutput: 5000, turnMs: 12000, lastChunkAgeMs: null, model: null, provider: null },
+				{ id: 'sess-abc123def', status: 'streaming', tps: 28.1, turnOutput: 900, sessionOutput: 9000, turnMs: 30000, lastChunkAgeMs: 200, model: 'deepseek-v4-pro', provider: 'nionio2026', workspace: 'stock-skill', preset: 'ops-ptc' },
+				{ id: 'sess-xyz789', status: 'retrying', tps: 0, turnOutput: 0, sessionOutput: 5000, turnMs: 12000, lastChunkAgeMs: null, model: null, provider: null, workspace: null, preset: null },
 			],
 			models: [
 				{ model: 'deepseek-v4-pro', provider: 'nionio2026', outputTokens: 4800, peakTps: 28.1 },
@@ -135,6 +135,11 @@ assert(html.includes('th-retrying'), 'retrying dot class');
 assert(html.includes('th-models'), 'models section rendered');
 assert(html.includes('↑') && html.includes('⚡'), 'up-arrow and lightning icons present');
 assert(html.includes('glm-5.3'), 'second model row rendered');
+// 会话标签：工作区短名 + 预设徽标；无标签的会话回退短 id。
+assert(html.includes('stock-skill'), 'workspace label rendered');
+assert(html.includes('ops-ptc'), 'preset badge rendered');
+assert(html.includes('th-lbl'), 'label class present');
+assert(html.includes('sess-a'), 'fallback short id still shown for unlabeled session');
 console.log('S2 正常渲染 ✓');
 
 // ---- 场景 3：折叠 → 小胶囊 ----
